@@ -1,0 +1,3 @@
+uvicorn registry.main:app --reload --port 8000
+
+uvicorn services.sales_service.main:app --reload --port 8001

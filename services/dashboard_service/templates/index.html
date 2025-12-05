@@ -1,0 +1,183 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section id="registry-info">
+    <h2>Registry Status</h2>
+    <div id="registry-details" class="loading">Loading registry information...</div>
+</section>
+
+<section id="services">
+    <h2>Active Services</h2>
+    <div id="services-list" class="loading">Loading services...</div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const REFRESH_INTERVAL = {{ refresh_interval }} * 1000;
+    let isUpdating = false;
+
+    function updateRegistryStatus(available, data) {
+        const statusEl = document.getElementById('registry-status');
+        if (available) {
+            statusEl.textContent = 'Registry Online';
+            statusEl.className = 'online';
+        } else {
+            statusEl.textContent = 'Registry Offline';
+            statusEl.className = 'offline';
+        }
+    }
+
+    function renderRegistryInfo(info) {
+        const container = document.getElementById('registry-details');
+
+        if (!info.available) {
+            container.innerHTML = `
+                <div class="error-message">
+                    <strong>Registry Unavailable</strong>
+                    <p>${info.error || 'Could not connect to registry'}</p>
+                </div>
+            `;
+            return;
+        }
+
+        const data = info.data || {};
+
+        // Peer URL: support either data.peer_url or data.peer_registry_url
+        const peerUrl = data.peer_url || data.peer_registry_url || 'N/A';
+
+        // TTL: support top-level or inside config
+        const config = data.config || {};
+        let ttlText = 'N/A';
+        if (data.ttl_seconds != null) {
+            ttlText = `${data.ttl_seconds}s`;
+        } else if (data.service_ttl_seconds != null) {
+            ttlText = `${data.service_ttl_seconds}s`;
+        } else if (config.service_ttl_seconds != null) {
+            ttlText = `${config.service_ttl_seconds}s`;
+        }
+
+        container.innerHTML = `
+            <div class="info-grid">
+                <div class="info-item">
+                    <strong>Role</strong>
+                    <span>${data.role || 'unknown'}</span>
+                </div>
+                <div class="info-item">
+                    <strong>Registry URL</strong>
+                    <span><code>${info.registry_url || 'N/A'}</code></span>
+                </div>
+                <div class="info-item">
+                    <strong>Peer URL</strong>
+                    <span><code>${peerUrl}</code></span>
+                </div>
+                <div class="info-item">
+                    <strong>TTL</strong>
+                    <span>${ttlText}</span>
+                </div>
+            </div>
+        `;
+    }
+
+    function renderServices(servicesData) {
+        const container = document.getElementById('services-list');
+
+        if (!servicesData.registry_available) {
+            container.innerHTML = `
+                <div class="error-message">
+                    <strong>Cannot fetch services</strong>
+                    <p>${servicesData.error || 'Registry is not available'}</p>
+                </div>
+            `;
+            return;
+        }
+
+        const services = servicesData.services || [];
+
+        if (services.length === 0) {
+            container.innerHTML = `
+                <div class="empty-state">
+                    <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                              d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4"></path>
+                    </svg>
+                    <h3>No Services Registered</h3>
+                    <p>Start a microservice and it will appear here automatically.</p>
+                </div>
+            `;
+            return;
+        }
+
+        // Group services by name
+        const byName = {};
+        services.forEach(svc => {
+            const name = svc.name || 'unknown';
+            if (!byName[name]) {
+                byName[name] = [];
+            }
+            byName[name].push(svc);
+        });
+
+        const html = `
+            <div class="services-grid">
+                ${Object.entries(byName).map(([name, instances]) => `
+                    <div class="service-card">
+                        <h3>${name}</h3>
+                        <div class="service-meta">
+                            <span class="badge healthy">${instances.length} instance${instances.length > 1 ? 's' : ''}</span>
+                            ${instances[0].tags ? instances[0].tags.map(tag =>
+                                `<span class="badge unknown">${tag}</span>`
+                            ).join('') : ''}
+                        </div>
+                        <ul class="instance-list">
+                            ${instances.map(inst => `
+                                <li class="instance-item">
+                                    <div><strong>ID:</strong> <code>${inst.instance_id || 'N/A'}</code></div>
+                                    <div><strong>URL:</strong> <code>${inst.url || 'N/A'}</code></div>
+                                </li>
+                            `).join('')}
+                        </ul>
+                    </div>
+                `).join('')}
+            </div>
+        `;
+
+        container.innerHTML = html;
+    }
+
+    async function refresh() {
+        if (isUpdating) return;
+        isUpdating = true;
+
+        try {
+            // Fetch combined status
+            const response = await fetch('/api/status');
+            const status = await response.json();
+
+            // Update registry status indicator
+            updateRegistryStatus(status.registry_health?.available, status.registry_health?.data);
+
+            // Render registry info
+            renderRegistryInfo(status.registry_info || {});
+
+            // Render services
+            renderServices(status.services_data || {});
+
+        } catch (error) {
+            console.error('Failed to refresh dashboard:', error);
+            document.getElementById('registry-status').textContent = 'Update Failed';
+            document.getElementById('registry-status').className = 'offline';
+        } finally {
+            isUpdating = false;
+        }
+    }
+
+    // Initial load
+    refresh();
+
+    // Auto-refresh
+    setInterval(refresh, REFRESH_INTERVAL);
+
+    console.log(`Dashboard auto-refresh enabled (every ${REFRESH_INTERVAL / 1000}s)`);
+</script>
+{% endblock %}
